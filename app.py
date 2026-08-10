@@ -61,7 +61,8 @@ Estructura de la tabla 'pedidos':
 
 REGLAS DE DIALECTO POSTGRESQL (MUY IMPORTANTE):
 1. Para filtrar pedidos válidos: f_eliminacion IS NULL
-2. Devuelve ÚNICAMENTE la consulta SQL (solo SELECT), sin explicaciones y sin bloques ```.
+2. No uses nunca Delete ni Update ni Insert ni Drop ni Alter ni Truncate
+3. Devuelve ÚNICAMENTE la consulta SQL (solo SELECT), sin explicaciones y sin bloques ```.
 
 Pregunta: {pregunta}
 SQL:"""
