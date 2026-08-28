@@ -3,7 +3,10 @@ import re
 import pandas as pd
 import streamlit as st
 from langchain_groq import ChatGroq
+from langchain_core.prompts import PromptTemplate
 from sqlalchemy import create_engine, text
+
+
 
 # 1. Configuración de la página
 st.set_page_config(
@@ -32,7 +35,7 @@ def get_engine():
 
 @st.cache_resource
 def get_llm():
-    return ChatGroq(model="llama-3.3-70b-versatile", temperature=0)
+    return ChatGroq(model="openai/gpt-oss-120b", temperature=0)
 
 
 def limpiar_sql(texto: str) -> str:
@@ -66,6 +69,70 @@ REGLAS DE DIALECTO POSTGRESQL (MUY IMPORTANTE):
 
 Pregunta: {pregunta}
 SQL:"""
+
+
+PROMPT_RESUMEN = PromptTemplate.from_template(
+    """
+Responde la pregunta usando SOLO los resultados SQL.
+
+Pregunta: {pregunta}
+Datos:
+{resultados}
+
+Reglas:
+1. Sé extremadamente breve y directo. Sin saludos, introducciones ni conclusiones.
+2. Si los datos están vacíos o no hay registros, responde únicamente: "Sin datos."
+3. Presenta cifras/métricas clave directamente.
+4. Solo analiza consultas SELECT.
+"""
+)
+
+def preguntar_a_bd(pregunta: str):
+    llm = get_llm()
+
+    print(f"Pregunta: {pregunta}\n")
+    print("Pensanding de texto a SQL...")
+
+    # Generar la consulta SQL con el LLM
+    respuesta_sql = llm.invoke(PROMPT.format(pregunta=pregunta))
+    sql = limpiar_sql(respuesta_sql.content)
+
+    print(f"\nSQL Generado:\n{sql}\n")
+
+    # Validación básica de seguridad
+    if not sql.lower().lstrip().startswith("select"):
+        print("Error: Por seguridad solo se permiten consultas SELECT.")
+        return "No se pudo realizar la consulta por políticas de seguridad."
+
+    # Ejecutar la consulta en la base de datos
+    try:
+        with engine.connect() as connection:
+            df = pd.read_sql(text(sql), connection)
+    except Exception as e:
+        print(f"Error en la consulta: {e}")
+        return f"Error al consultar la base de datos: {e}"
+
+    # Si la consulta no devuelve datos
+    if df.empty:
+        print("Sin resultados")
+        return "No se encontraron datos para la consulta."
+
+
+    resultados_texto = df.to_markdown(index=False)
+    #resultados_texto = df.to_csv(index=False, sep="|")  # menos tokens pero no sirve pa listas
+
+    print("Pensanding de SQL a texto...")
+
+    # Llamada al LLM para generar el resumen final
+    respuesta_final = llm.invoke(
+        PROMPT_RESUMEN.format(
+            pregunta=pregunta, sql=sql, resultados=resultados_texto
+        )
+    )
+
+    return respuesta_final.content
+
+
 
 # --- BARRA LATERAL (Instrucciones e Info) ---
 with st.sidebar:
@@ -124,40 +191,17 @@ if pregunta:
 
     with st.spinner("Pensanding en SQL..."):
         try:
-            # 1. Generar SQL con Groq
-            respuesta = llm.invoke(PROMPT.format(pregunta=pregunta))
-            sql_query = limpiar_sql(respuesta.content)
-
-            # Validar que sea un SELECT
-            if not sql_query.lower().lstrip().startswith("select"):
-                st.error("Solo se permiten consultas SELECT.")
-            else:
-                # 2. Ejecutar SQL en Supabase
-                with engine.connect() as conn:
-                    df = pd.read_sql(text(sql_query), conn)
-
-                # 3. Mostrar la Respuesta Principal (Los datos)
-                st.markdown("### Resultado de la Consulta")
-
-                if df.empty:
-                    st.info(
-                        "No se encontraron registros para esta consulta."
-                    )
-                else:
-                    # Mostrar métrica rápida si hay pocas columnas numéricas
-                    # st.metric(label="Total de filas obtenidas", value=len(df))
-
-                    # Tabla interactiva con Pandas / Streamlit
-                    st.dataframe(df, use_container_width=True)
-
-                # 4. Sección desplegable oculta para ver el SQL generado
-                with st.expander("🛠️ Ver consulta SQL generada (Oculto)", expanded=False):
-                    st.code(sql_query, language="sql")
+            respuesta_texto, sql_generado = preguntar_a_bd(pregunta)
+            st.markdown("### Resultado de la Consulta")
+            st.write(respuesta_texto)
+            # 4. Sección desplegable oculta para ver el SQL generado
+            with st.expander("🛠️ Ver consulta SQL generada (Oculto)", expanded=False):
+                st.code(sql_generado, language="sql")
 
         except Exception as e:
             st.error(f"Error al ejecutar la consulta: {e}")
             with st.expander("🛠️ Ver detalles del error y SQL"):
                 st.code(
-                    sql_query if "sql_query" in locals() else "No generado",
+                    sql_generado if "sql_generado" in locals() else "No generado",
                     language="sql",
                 )
