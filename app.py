@@ -32,7 +32,7 @@ def get_engine():
 
 @st.cache_resource
 def get_llm():
-    return ChatGroq(model="llama-3.3-70b-versatile", temperature=0)
+    return ChatGroq(model="openai/gpt-oss-120b", temperature=0)
 
 
 def limpiar_sql(texto: str) -> str:
